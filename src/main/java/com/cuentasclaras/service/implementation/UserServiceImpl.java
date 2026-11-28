@@ -21,6 +21,8 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -32,6 +34,9 @@ import java.util.List;
 @Transactional
 @Slf4j
 public class UserServiceImpl implements UserService {
+
+    private static final String DOCUMENT_ALREADY_REGISTERED =
+            "Ya existe una cuenta registrada con este número de documento. Inicia sesión o verifica el documento";
 
     private final UserRepository userRepository;
     private final RoleRepository roleRepository;
@@ -72,9 +77,10 @@ public class UserServiceImpl implements UserService {
                 .orElseThrow(() -> new SystemException("No está configurado el rol por defecto: " + defaultRoleCode));
             user.setRole(role);
 
-            // Mensaje genérico para no revelar qué documentos están registrados (anti-enumeración)
+            // Mensaje explícito: el genérico no protegía contra enumeración (solo se devolvía en
+            // este caso) y dejaba al usuario sin saber qué corregir.
             if (userRepository.existsByDocumentNumber(user.getDocumentNumber()))
-                throw new BusinessException("No fue posible completar el registro con los datos proporcionados");
+                throw new BusinessException(DOCUMENT_ALREADY_REGISTERED, HttpStatus.CONFLICT);
 
             user.setCreatedAt(new Date());
             user.setPassword(encryption.encrypt(user.getPassword()));
@@ -376,9 +382,8 @@ public class UserServiceImpl implements UserService {
             if (userRepository.existsByEmail(info.email()))
                 throw new BusinessException("Ya existe una cuenta con este correo. Inicia sesión con Google");
 
-            // Mensaje genérico para no revelar qué documentos están registrados (anti-enumeración)
             if (userRepository.existsByDocumentNumber(dto.getDocumentNumber()))
-                throw new BusinessException("No fue posible completar el registro con los datos proporcionados");
+                throw new BusinessException(DOCUMENT_ALREADY_REGISTERED, HttpStatus.CONFLICT);
 
             // Nombre, apellido y correo se toman del token verificado, no del cliente.
             User user = User.builder()
@@ -404,6 +409,16 @@ public class UserServiceImpl implements UserService {
             return buildSuccessLogin(user);
         } catch (BusinessException | SystemException e) {
             throw e;
+        } catch (DataIntegrityViolationException e) {
+            // Carrera entre las validaciones previas y el INSERT (correo o documento duplicado),
+            // o un campo obligatorio nulo. Se registra la causa raíz para diagnosticar.
+            String cause = String.valueOf(e.getMostSpecificCause().getMessage());
+            log.error("Violación de integridad al registrar usuario con Google: {}", cause);
+            String lower = cause.toLowerCase();
+            if (lower.contains("unique") || lower.contains("duplicate") || lower.contains("duplicad"))
+                throw new BusinessException("Ya existe una cuenta con este correo o número de documento",
+                        HttpStatus.CONFLICT);
+            throw new SystemException("Error al intentar registrar usuario con Google");
         } catch (Exception e) {
             log.error("Error al intentar registrar usuario con Google: {}", e.getMessage(), e);
             throw new SystemException("Error al intentar registrar usuario con Google");
