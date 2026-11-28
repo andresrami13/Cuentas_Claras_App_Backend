@@ -62,12 +62,55 @@ public class GoogleTokenVerifier {
             throw new BusinessException("El token de Google es inválido o no corresponde a esta aplicación");
 
         GoogleIdToken.Payload payload = idToken.getPayload();
+        String[] names = resolveNames(
+                (String) payload.get("given_name"),
+                (String) payload.get("family_name"),
+                (String) payload.get("name"),
+                payload.getEmail());
         return new GoogleUserInfo(
                 payload.getEmail(),
                 Boolean.TRUE.equals(payload.getEmailVerified()),
-                (String) payload.get("given_name"),
-                (String) payload.get("family_name"),
+                names[0],
+                names[1],
                 payload.getSubject()
         );
+    }
+
+    /**
+     * Google no siempre envía given_name/family_name (cuentas con un solo nombre, cuentas
+     * de marca o perfiles sin apellido). Las columnas name y last_name son NOT NULL, así que
+     * un apellido nulo hacía fallar el INSERT con 500. Se completa desde el claim "name"
+     * o, en último caso, desde el correo; el apellido puede quedar vacío.
+     */
+    static String[] resolveNames(String givenName, String familyName, String fullName, String email) {
+        String given = blankToNull(givenName);
+        String family = blankToNull(familyName);
+        String full = blankToNull(fullName);
+
+        if (given == null && full != null) {
+            int idx = full.indexOf(' ');
+            given = idx > 0 ? full.substring(0, idx) : full;
+            if (family == null && idx > 0) family = blankToNull(full.substring(idx + 1));
+        }
+        if (family == null && given != null && full != null
+                && full.length() > given.length() && full.startsWith(given + " ")) {
+            family = blankToNull(full.substring(given.length() + 1));
+        }
+        if (given == null && email != null) {
+            int at = email.indexOf('@');
+            given = at > 0 ? email.substring(0, at) : email;
+        }
+        if (given == null) given = "Usuario";
+        if (family == null) family = "";
+
+        return new String[]{truncate(given, 250), truncate(family, 250)};
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    private static String truncate(String value, int max) {
+        return value.length() > max ? value.substring(0, max) : value;
     }
 }

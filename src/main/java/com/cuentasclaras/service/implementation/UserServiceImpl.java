@@ -21,6 +21,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -408,6 +409,16 @@ public class UserServiceImpl implements UserService {
             return buildSuccessLogin(user);
         } catch (BusinessException | SystemException e) {
             throw e;
+        } catch (DataIntegrityViolationException e) {
+            // Carrera entre las validaciones previas y el INSERT (correo o documento duplicado),
+            // o un campo obligatorio nulo. Se registra la causa raíz para diagnosticar.
+            String cause = String.valueOf(e.getMostSpecificCause().getMessage());
+            log.error("Violación de integridad al registrar usuario con Google: {}", cause);
+            String lower = cause.toLowerCase();
+            if (lower.contains("unique") || lower.contains("duplicate") || lower.contains("duplicad"))
+                throw new BusinessException("Ya existe una cuenta con este correo o número de documento",
+                        HttpStatus.CONFLICT);
+            throw new SystemException("Error al intentar registrar usuario con Google");
         } catch (Exception e) {
             log.error("Error al intentar registrar usuario con Google: {}", e.getMessage(), e);
             throw new SystemException("Error al intentar registrar usuario con Google");
