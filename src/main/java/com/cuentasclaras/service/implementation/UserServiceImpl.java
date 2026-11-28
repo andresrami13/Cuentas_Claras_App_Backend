@@ -21,6 +21,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -32,6 +33,9 @@ import java.util.List;
 @Transactional
 @Slf4j
 public class UserServiceImpl implements UserService {
+
+    private static final String DOCUMENT_ALREADY_REGISTERED =
+            "Ya existe una cuenta registrada con este número de documento. Inicia sesión o verifica el documento";
 
     private final UserRepository userRepository;
     private final RoleRepository roleRepository;
@@ -72,9 +76,10 @@ public class UserServiceImpl implements UserService {
                 .orElseThrow(() -> new SystemException("No está configurado el rol por defecto: " + defaultRoleCode));
             user.setRole(role);
 
-            // Mensaje genérico para no revelar qué documentos están registrados (anti-enumeración)
+            // Mensaje explícito: el genérico no protegía contra enumeración (solo se devolvía en
+            // este caso) y dejaba al usuario sin saber qué corregir.
             if (userRepository.existsByDocumentNumber(user.getDocumentNumber()))
-                throw new BusinessException("No fue posible completar el registro con los datos proporcionados");
+                throw new BusinessException(DOCUMENT_ALREADY_REGISTERED, HttpStatus.CONFLICT);
 
             user.setCreatedAt(new Date());
             user.setPassword(encryption.encrypt(user.getPassword()));
@@ -376,9 +381,8 @@ public class UserServiceImpl implements UserService {
             if (userRepository.existsByEmail(info.email()))
                 throw new BusinessException("Ya existe una cuenta con este correo. Inicia sesión con Google");
 
-            // Mensaje genérico para no revelar qué documentos están registrados (anti-enumeración)
             if (userRepository.existsByDocumentNumber(dto.getDocumentNumber()))
-                throw new BusinessException("No fue posible completar el registro con los datos proporcionados");
+                throw new BusinessException(DOCUMENT_ALREADY_REGISTERED, HttpStatus.CONFLICT);
 
             // Nombre, apellido y correo se toman del token verificado, no del cliente.
             User user = User.builder()
